@@ -59,6 +59,12 @@
 	var/obj/effect/particle_effect/smoke/chem/samosbor/smoke = allocate(/obj/effect/particle_effect/smoke/chem/samosbor)
 	smoke.reagents.add_reagent(/datum/reagent/samosbor, 100)
 	var/mob/living/carbon/human/exposed = allocate(/mob/living/carbon/human)
+	TEST_ASSERT_EQUAL(smoke.infection_chance, 10, "Шанс заражения за вдох отличается от 10%")
+	smoke.infection_chance = 0
+	TEST_ASSERT(smoke.smoke_mob(exposed), "Незащищённый человек не вдохнул дым")
+	TEST_ASSERT(!length(exposed.diseases), "Вдох заразил при нулевом шансе")
+	exposed.smoke_delay = 0
+	smoke.infection_chance = 100
 	TEST_ASSERT(smoke.smoke_mob(exposed), "Незащищённый человек не вдохнул дым")
 	TEST_ASSERT_EQUAL(length(exposed.diseases), 1, "Вдох не заразил одной болезнью")
 	var/datum/disease/infection = exposed.diseases[1]
@@ -166,24 +172,58 @@
 		index++
 	event.kill()
 
-/// Директор должен сохранять событие и запускать выбросы даже при задержке таймеров.
+/// Проверяем время запуска обеих волн без блокировки и задымления всей тестовой карты.
+/datum/round_event/door_runtime/test_countdown
+	var/lockdown_count = 0
+	var/lockdown_duration
+
+/datum/round_event/door_runtime/test_countdown/start_lockdown(duration)
+	lockdown_count++
+	lockdown_duration = duration
+
+/datum/round_event/door_runtime/test_countdown/get_samosbor_vents()
+	// Удалённый вентиль пропускается при обходе, но сама волна запускается.
+	return list(null)
+
+/datum/round_event/door_runtime/test_countdown/Destroy()
+	kill()
+	return ..()
+
+/// Таймер и директор должны запустить блокировку и выброс вместе и только один раз.
 /datum/unit_test/samosbor_director_fallback/Run()
-	var/datum/round_event/door_runtime/event = allocate(/datum/round_event/door_runtime, FALSE)
-	event.secret_mode = TRUE
-	event.samosbor_ends_at = world.time + 90 SECONDS
-	event.announce()
-	TEST_ASSERT_EQUAL(event.samosbor_starts_at, world.time + 5 SECONDS, "Выброс назначен не через пять секунд от музыки")
-	event.start_samosbor()
-	TEST_ASSERT_NULL(event.samosbor_vents, "Выброс начался до пятисекундной задержки")
-	event.samosbor_vents = list()
-	event.processing = TRUE
-	event.activeFor = 1
+	var/datum/round_event/door_runtime/test_countdown/event = allocate(/datum/round_event/door_runtime/test_countdown, TRUE)
+	event.force_secret_mode = TRUE
 	event.process()
+	TEST_ASSERT_EQUAL(event.samosbor_starts_at, world.time + 30 SECONDS, "Самосбор должен начаться через 30 секунд после начала музыки")
+	event.start_samosbor()
+	event.process()
+	TEST_ASSERT_EQUAL(event.lockdown_count, 0, "Шлюзы заблокированы до конца предупреждения")
+	TEST_ASSERT_NULL(event.samosbor_vents, "Выброс начался до конца предупреждения")
 	TEST_ASSERT(event in SSdirector.running, "Директор убрал самосбор до начала выбросов")
-	event.samosbor_starts_at = world.time
+	// Переносим оба срока на 30 секунд назад, имитируя опоздание таймера без sleep().
+	event.samosbor_starts_at -= 30 SECONDS
+	event.samosbor_ends_at -= 30 SECONDS
 	event.tick()
+	TEST_ASSERT_EQUAL(event.lockdown_count, 1, "Директор не заблокировал шлюзы при первом выбросе")
+	TEST_ASSERT_EQUAL(event.lockdown_duration, 60 SECONDS, "Блокировка должна завершиться на 90-й секунде от музыки")
 	TEST_ASSERT(event.next_samosbor_emission > world.time, "Директор не запустил волну при задержавшемся таймере")
 	var/next_emission = event.next_samosbor_emission
+	event.start_samosbor()
 	event.tick()
+	TEST_ASSERT_EQUAL(event.lockdown_count, 1, "Опоздавший таймер повторно заблокировал шлюзы")
 	TEST_ASSERT_EQUAL(event.next_samosbor_emission, next_emission, "Таймер и директор создали повторную волну раньше срока")
-	event.kill()
+
+/// Отключение объявления администратором не должно менять время блокировки.
+/datum/unit_test/door_runtime_silent_start/Run()
+	var/datum/round_event/door_runtime/test_countdown/regular = allocate(/datum/round_event/door_runtime/test_countdown, TRUE)
+	regular.announce_chance = 0
+	regular.process()
+	TEST_ASSERT_EQUAL(regular.lockdown_count, 1, "Обычная блокировка должна начаться сразу")
+	TEST_ASSERT_EQUAL(regular.lockdown_duration, 90 SECONDS, "Изменилась длительность обычной блокировки")
+
+	var/datum/round_event/door_runtime/test_countdown/samosbor = allocate(/datum/round_event/door_runtime/test_countdown, TRUE)
+	samosbor.force_secret_mode = TRUE
+	samosbor.announce_chance = 0
+	samosbor.process()
+	TEST_ASSERT_EQUAL(samosbor.lockdown_count, 0, "При тихом Самосборе шлюзы закрылись сразу")
+	TEST_ASSERT_EQUAL(samosbor.samosbor_starts_at, world.time + 30 SECONDS, "При тихом Самосборе потеряна задержка в 30 секунд")

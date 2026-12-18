@@ -21,6 +21,8 @@ GLOBAL_LIST_EMPTY(samosbor_smoke)
 	name = "purple fog"
 	desc = "Густой фиолетовый туман, пахнущий сырым мясом."
 	color = "#9933CC"
+	/// Шанс заражения при каждом незащищённом вдохе.
+	var/infection_chance = 10
 
 /obj/effect/particle_effect/smoke/chem/samosbor/Initialize(mapload)
 	. = ..()
@@ -29,6 +31,9 @@ GLOBAL_LIST_EMPTY(samosbor_smoke)
 /obj/effect/particle_effect/smoke/chem/samosbor/Destroy()
 	GLOB.samosbor_smoke -= src
 	return ..()
+
+/obj/effect/particle_effect/smoke/chem/samosbor/can_spread_to(turf/target)
+	return !is_samosbor_excluded_area(target.loc)
 
 /obj/effect/particle_effect/smoke/chem/samosbor/smoke_mob(mob/living/carbon/victim)
 	if(!istype(victim) || HAS_TRAIT(victim, TRAIT_NOBREATH))
@@ -41,7 +46,7 @@ GLOBAL_LIST_EMPTY(samosbor_smoke)
 		victim.last_smell_text = "raw meat"
 		victim.last_smell_time = world.time
 	var/datum/reagent/samosbor/mist = reagents.has_reagent(/datum/reagent/samosbor)
-	if(mist && ishuman(victim))
+	if(mist && ishuman(victim) && prob(infection_chance))
 		mist.infect_mob(victim)
 
 /datum/effect_system/smoke_spread/chem/samosbor
